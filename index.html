@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aimeme</title>
+<meta name="description" content="AI news, ranked by how much of the conversation each story holds.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='6' width='14' height='20' rx='3' fill='%23dcd0ff'/%3E%3Crect x='17' y='6' width='14' height='20' rx='3' fill='%23c2efd9'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&display=swap">
+<link rel="stylesheet" href="assets/app.css">
+</head>
+<body>
+<a class="skip" href="#stream">Skip to stories</a>
+
+<header class="masthead">
+  <div class="brand">
+    <h1 class="wordmark" aria-label="aimeme"><span class="tk tk-a" aria-hidden="true">ai</span><span class="tk tk-b" aria-hidden="true">meme</span></h1>
+    <p class="tagline">AI news, ranked by how much of the conversation each story holds.</p>
+  </div>
+  <p class="status" id="status">Loading stories</p>
+</header>
+
+<div class="bar" id="bar">
+  <div class="bar-in">
+    <div class="ctl ctl-temp">
+      <label for="temp">Temperature <output id="tempOut" for="temp">1.00</output></label>
+      <div class="track">
+        <svg class="spark" id="dist" aria-hidden="true"></svg>
+        <input type="range" id="temp" min="0" max="1000" step="1" value="719" aria-describedby="tempEnds">
+      </div>
+      <div class="ends" id="tempEnds"><span>Consensus</span><span>Long tail</span></div>
+    </div>
+    <div class="ctl ctl-time">
+      <label for="time">Time <output id="timeOut" for="time">Now</output></label>
+      <div class="track">
+        <svg class="spark" id="volume" aria-hidden="true"></svg>
+        <input type="range" id="time" min="-48" max="0" step="0.25" value="0" aria-describedby="timeEnds">
+      </div>
+      <div class="ends" id="timeEnds"><span>48 hours ago</span><span>Now</span></div>
+    </div>
+    <div class="ctl ctl-steer">
+      <label for="steer">Steer</label>
+      <div class="steer-field">
+        <input id="steer" type="text" placeholder="agents, chips, open weights" autocomplete="off" spellcheck="false" enterkeyhint="done">
+        <button id="steerClear" class="clear" type="button" aria-label="Clear steering" hidden>Clear</button>
+      </div>
+    </div>
+    <div class="ctl ctl-view" role="group" aria-label="View">
+      <button type="button" class="view" data-view="list" aria-pressed="true">List</button>
+      <button type="button" class="view" data-view="map" aria-pressed="false">Map</button>
+    </div>
+  </div>
+</div>
+
+<main class="page" id="page">
+  <p class="reading" id="reading" aria-live="polite"></p>
+  <div class="field" id="field">
+    <svg class="attention" id="attention" aria-hidden="true"></svg>
+    <div class="regions" id="regions" aria-hidden="true"></div>
+    <ol class="stream" id="stream" tabindex="-1" aria-label="Stories"></ol>
+  </div>
+  <aside class="rail" id="rail">
+    <section>
+      <h2>From the labs</h2>
+      <ol class="list" id="labs"></ol>
+    </section>
+    <section>
+      <h2>Papers people are upvoting</h2>
+      <ol class="list" id="papers"></ol>
+    </section>
+    <section>
+      <h2>Who broke it first</h2>
+      <ol class="tally" id="first"></ol>
+    </section>
+  </aside>
+</main>
+
+<footer class="foot">
+  <section>
+    <h2>How this page decides</h2>
+    <p>Every story gets a score from how many outlets cover it, how much it is discussed on Hacker News and Hugging Face, whether it has a primary source, and how fresh it is. A softmax turns those scores into shares of attention, and type is sized by share: the more of the conversation a story holds, the more of the page it takes.</p>
+    <p>Temperature decides how sharp that is. Low temperature keeps only the stories everyone is covering. High temperature lets single-source scoops and papers in. Time replays the page from what had been published at that moment. Steer adds weight to stories about the words you type.</p>
+  </section>
+  <section>
+    <h2>Keys</h2>
+    <dl class="keys">
+      <dt>j k</dt><dd>Next and previous story</dd>
+      <dt>o</dt><dd>Open the story</dd>
+      <dt>x</dt><dd>Show all coverage</dd>
+      <dt>[ ]</dt><dd>Cooler and warmer</dd>
+      <dt>, .</dt><dd>An hour back and forward</dd>
+      <dt>m</dt><dd>List or map</dd>
+      <dt>/</dt><dd>Steer</dd>
+    </dl>
+  </section>
+  <section>
+    <h2>Sources</h2>
+    <p class="sources" id="sources"></p>
+  </section>
+</footer>
+
+<noscript><p class="noscript">Aimeme ranks stories in your browser, so it needs JavaScript.</p></noscript>
+<script type="module" src="assets/app.js"></script>
+</body>
+</html>
