@@ -1,5 +1,5 @@
 // The front page as a probability distribution.
-// Each story gets a score (a logit) from its coverage, discussion and freshness at a moment in time.
+// Each story gets a score (a logit) from its coverage, discussion, posts on X and freshness at a moment in time.
 // A softmax at the reader's temperature turns scores into shares of attention; the page keeps the
 // stories whose share is at least `minP` of the leader's (min-p sampling) and sizes type by share.
 
@@ -21,7 +21,9 @@ function pickLead(its) {
   its.forEach((i, n) => {
     const k = i.out.k;
     const s = i.out.w + 1.4 * (i.c ?? 1) + (n < 2 ? 0.2 : 0) + (i.x ? 0.15 : 0)
-      - (k === 'community' ? 0.4 : 0) - (k === 'lab' ? 0.15 : 0) - (k === 'paper' ? 0.1 : 0) - (k === 'analysis' ? 0.1 : 0);
+      - (k === 'community' ? 0.4 : 0) - (k === 'lab' ? 0.15 : 0) - (k === 'paper' ? 0.1 : 0) - (k === 'analysis' ? 0.1 : 0)
+      // a post leads only when no newsroom has the story; then the most-liked post leads
+      - (k === 'social' ? 0.6 - 0.12 * Math.log10(1 + (i.p?.[0] || 0)) : 0);
     if (s > bs) { bs = s; best = i; }
   });
   return best;
@@ -41,10 +43,10 @@ export function relevance(story, lead, qkeys) {
   return Math.min(1, hit / qkeys.length);
 }
 
-export function frame(model, { now, T = 1, minP = 0.03, qkeys = [], maxStories = 72, staleH = 48 }) {
+export function frame(model, { now, T = 1, minP = 0.03, qkeys = [], maxStories = 72, staleH = 48, x = true }) {
   const rows = [];
   for (const s of model.stories) {
-    const its = s.items.filter((i) => i.t <= now);
+    const its = s.items.filter((i) => i.t <= now && (x || i.out.k !== 'social'));
     if (!its.length) continue;
     const first = its[0].t, last = its[its.length - 1].t;
     if (now - last > staleH * H) continue;
@@ -52,16 +54,21 @@ export function frame(model, { now, T = 1, minP = 0.03, qkeys = [], maxStories =
     for (const i of its) byOutlet.set(i.out.n, Math.max(byOutlet.get(i.out.n) || 0, i.out.w));
     let W = 0;
     for (const w of byOutlet.values()) W += w;
+    // newsroom outlets and posts on X are counted apart; likes on X add weight of their own
+    const posts = its.filter((i) => i.out.k === 'social').sort((a, b) => (b.p?.[0] || 0) - (a.p?.[0] || 0));
+    const likes = posts.reduce((t, i) => t + (i.p?.[0] || 0), 0);
+    const outlets = new Set(its.filter((i) => i.out.k !== 'social').map((i) => i.out.n)).size;
     const fresh = new Set(its.filter((i) => now - i.t < 6 * H).map((i) => i.out.n)).size;
     let hn = 0, up = 0;
     const disc = s.disc.filter((d) => d.t <= now);
     for (const d of disc) { if (d.s === 'hn') hn = Math.max(hn, d.p || 0); if (d.s === 'hf') up = Math.max(up, d.p || 0); }
     const ageH = (now - (0.35 * first + 0.65 * last)) / H;
     const z = 1.6 * Math.log(1 + W) + 0.45 * Math.log(1 + hn / 40) + 0.35 * Math.log(1 + up / 25)
+      + 0.45 * Math.log(1 + likes / 2000)
       + (s.pr ? 0.2 : 0) + 0.35 * Math.log(1 + fresh) - 1.0 * Math.log(1 + Math.max(0, ageH) / 12);
     const lead = pickLead(its);
     const rel = relevance(s, lead, qkeys);
-    rows.push({ s, its, lead, disc, first, last, n: byOutlet.size, W, fresh, hn, up, z, rel, b: rel * 5.5 });
+    rows.push({ s, its, lead, disc, first, last, n: outlets, posts, likes, W, fresh, hn, up, z, rel, b: rel * 5.5 });
   }
   rows.sort((a, b) => (b.z + b.b) - (a.z + a.b));
   if (!rows.length) return { rows: [], shown: [], total: 0 };

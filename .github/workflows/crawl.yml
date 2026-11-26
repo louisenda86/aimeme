@@ -1,5 +1,5 @@
 # Re-crawl every 30 minutes and publish the site to GitHub Pages.
-# In the repository settings, set Pages > Source to "GitHub Actions".
+# In the repository settings, Pages > Source must be "GitHub Actions".
 name: Crawl and publish
 
 on:
@@ -16,27 +16,44 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
-  publish:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
       - name: Crawl sources
+        # The last published snapshot lets a source that refuses this run keep its stories.
+        env:
+          AIMEME_PREV: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/latest.json
         run: node crawler/crawl.mjs
       - name: Assemble site
         run: |
           mkdir -p _site
           cp -r index.html assets data _site/
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
+
+  # Deploying from a separate job gives the artifact time to register,
+  # and one retry covers the artifact service's occasional lag.
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url || steps.retry.outputs.page_url }}
+    steps:
       - id: deploy
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+      - if: steps.deploy.outcome == 'failure'
+        run: sleep 60
+      - id: retry
+        if: steps.deploy.outcome == 'failure'
+        uses: actions/deploy-pages@v5

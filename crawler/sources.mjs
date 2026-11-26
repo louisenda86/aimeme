@@ -111,3 +111,31 @@ export const PRIMARY_HOSTS = [
 ];
 
 export const AI_RE = /\b(AI|A\.I\.|AGI)\b|artificial intelligence|machine learning|neural net|\bLLMs?\b|large language|chatbots?|chatgpt|openai|anthropic|claude|gemini|deepmind|copilot|\bgpt|generative|genai|deepseek|nvidia|\bgpus?\b|data cent(er|re)s?|agentic|\bai agents?\b|humanoid|robotaxi|transformer model|diffusion model|\bsora\b|midjourney|\bllama\b|mistral|\bgrok\b|\bxai\b|qwen|hugging ?face|perplexity|altman|amodei|hassabis|deep learning|inference|superintelligence|\bTPUs?\b/i;
+
+// Accounts on X, read through the public FxTwitter API (api.fxtwitter.com).
+// w is how much one post moves a story when X posts are switched on.
+// filter: true means the account posts about more than AI, so only AI posts are kept.
+export const X_ACCOUNTS = [
+  // labs and products
+  { h: 'OpenAI', w: 0.6 }, { h: 'OpenAIDevs', w: 0.45 }, { h: 'ChatGPTapp', w: 0.4 },
+  { h: 'AnthropicAI', w: 0.6 }, { h: 'claudeai', w: 0.45 },
+  { h: 'GoogleDeepMind', w: 0.6 }, { h: 'GoogleAI', w: 0.45 }, { h: 'GeminiApp', w: 0.4 },
+  { h: 'AIatMeta', w: 0.55 }, { h: 'MistralAI', w: 0.5 }, { h: 'xai', w: 0.5 },
+  { h: 'deepseek_ai', w: 0.55 }, { h: 'Alibaba_Qwen', w: 0.5 }, { h: 'Kimi_Moonshot', w: 0.45 },
+  { h: 'nvidia', w: 0.45, filter: true }, { h: 'NVIDIAAI', w: 0.45 }, { h: 'huggingface', w: 0.45 },
+  { h: 'perplexity_ai', w: 0.4 }, { h: 'cursor_ai', w: 0.4 }, { h: 'MSFTResearch', w: 0.4 },
+  { h: 'allen_ai', w: 0.4 }, { h: 'ollama', w: 0.35 }, { h: 'runwayml', w: 0.35 },
+  { h: 'elevenlabsio', w: 0.35 }, { h: 'cohere', w: 0.35 },
+  // people
+  { h: 'sama', w: 0.55 }, { h: 'gdb', w: 0.45 }, { h: 'demishassabis', w: 0.5 },
+  { h: 'sundarpichai', w: 0.45, filter: true }, { h: 'satyanadella', w: 0.45, filter: true },
+  { h: 'karpathy', w: 0.5 }, { h: 'ylecun', w: 0.45, filter: true },
+  { h: 'AndrewYNg', w: 0.4 }, { h: 'fchollet', w: 0.4 }, { h: 'JeffDean', w: 0.45 }, { h: 'DrJimFan', w: 0.4 },
+  { h: 'simonw', w: 0.4 }, { h: 'emollick', w: 0.4 }, { h: 'natolambert', w: 0.35 }, { h: 'swyx', w: 0.35 },
+  { h: 'jackclarkSF', w: 0.4 }, { h: 'GaryMarcus', w: 0.35 }, { h: 'mustafasuleyman', w: 0.4 },
+  { h: 'alexandr_wang', w: 0.4 }, { h: 'AravSrinivas', w: 0.4 }, { h: 'polynoamial', w: 0.35 },
+  { h: 'OfficialLoganK', w: 0.4 }, { h: 'mikeyk', w: 0.35 }, { h: 'janleike', w: 0.35 },
+  { h: 'ilyasut', w: 0.45 }, { h: 'miramurati', w: 0.4 },
+  // reporters and trackers
+  { h: 'testingcatalog', w: 0.35 }, { h: 'btibor91', w: 0.3 }, { h: 'rowancheung', w: 0.3 },
+];

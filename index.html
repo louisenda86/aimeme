@@ -48,9 +48,15 @@
         <button id="steerClear" class="clear" type="button" aria-label="Clear steering" hidden>Clear</button>
       </div>
     </div>
-    <div class="ctl ctl-view" role="group" aria-label="View">
-      <button type="button" class="view" data-view="list" aria-pressed="true">List</button>
-      <button type="button" class="view" data-view="map" aria-pressed="false">Map</button>
+    <div class="ctl-end">
+      <button type="button" class="switch" id="xSwitch" role="switch" aria-checked="true" title="Include posts from AI accounts on X">
+        <span class="switch-label">X posts</span>
+        <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
+      </button>
+      <div class="ctl ctl-view" role="group" aria-label="View">
+        <button type="button" class="view" data-view="list" aria-pressed="true">List</button>
+        <button type="button" class="view" data-view="map" aria-pressed="false">Map</button>
+      </div>
     </div>
   </div>
 </div>
@@ -71,6 +77,10 @@
       <h2>Papers people are upvoting</h2>
       <ol class="list" id="papers"></ol>
     </section>
+    <section id="xSection">
+      <h2>Most liked on X</h2>
+      <ol class="list" id="xposts"></ol>
+    </section>
     <section>
       <h2>Who broke it first</h2>
       <ol class="tally" id="first"></ol>
@@ -82,6 +92,7 @@
   <section>
     <h2>How this page decides</h2>
     <p>Every story gets a score from how many outlets cover it, how much it is discussed on Hacker News and Hugging Face, whether it has a primary source, and how fresh it is. A softmax turns those scores into shares of attention, and type is sized by share: the more of the conversation a story holds, the more of the page it takes.</p>
+    <p>With X posts on, posts from AI labs, founders and researchers on X count too. Each post joins the story it links to or talks about, and its likes add weight. Turn the switch off for newsrooms only.</p>
     <p>Temperature decides how sharp that is. Low temperature keeps only the stories everyone is covering. High temperature lets single-source scoops and papers in. Time replays the page from what had been published at that moment. Steer adds weight to stories about the words you type.</p>
   </section>
   <section>
@@ -93,12 +104,14 @@
       <dt>[ ]</dt><dd>Cooler and warmer</dd>
       <dt>, .</dt><dd>An hour back and forward</dd>
       <dt>m</dt><dd>List or map</dd>
+      <dt>p</dt><dd>X posts on or off</dd>
       <dt>/</dt><dd>Steer</dd>
     </dl>
   </section>
   <section>
     <h2>Sources</h2>
     <p class="sources" id="sources"></p>
+    <p class="sources" id="xsources"></p>
   </section>
 </footer>
 

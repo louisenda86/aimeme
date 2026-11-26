@@ -3,7 +3,8 @@ import { segments, queryKeys, hashStr, ENTITY_LABEL } from './text.js';
 
 const $ = (id) => document.getElementById(id);
 const els = Object.fromEntries(['status', 'temp', 'tempOut', 'dist', 'time', 'timeOut', 'volume', 'steer', 'steerClear',
-  'page', 'reading', 'field', 'attention', 'regions', 'stream', 'labs', 'papers', 'first', 'sources'].map((k) => [k, $(k)]));
+  'page', 'reading', 'field', 'attention', 'regions', 'stream', 'labs', 'papers', 'first', 'sources', 'xSwitch', 'xSection',
+  'xposts', 'xsources'].map((k) => [k, $(k)]));
 const RM = matchMedia('(prefers-reduced-motion: reduce)');
 const T_MIN = 0.3, T_MAX = 1.6;
 const tFromSlider = (u) => T_MIN * Math.pow(T_MAX / T_MIN, u / 1000);
@@ -15,7 +16,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } },
 };
 
-const state = { T: 1, back: 0, steer: '', qkeys: [], view: 'list', focus: null, hover: null, pin: null, src: null, rel: new Map() };
+const state = { T: 1, back: 0, steer: '', qkeys: [], view: 'list', x: true, focus: null, hover: null, pin: null, src: null, rel: new Map() };
 let model = null;
 let F = null;
 let marks = null;
@@ -28,6 +29,8 @@ const nodes = new Map();
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const pct = (p) => (p >= 0.095 ? Math.round(p * 100) + '%' : (p * 100).toFixed(1) + '%');
 const num = (n) => Number(n).toLocaleString('en-US');
+const compact = (n) => (n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + 'k' : String(n)).replace('.0', '');
+const isPost = (i) => i.out.k === 'social';
 function ago(ms) {
   const m = Math.round(ms / 60000);
   if (m < 1) return 'just now';
@@ -115,7 +118,8 @@ function markFor(r) {
 function fill(n, r, now) {
   const lead = r.lead;
   if (n.leadU !== lead.u) {
-    n.hl.innerHTML = `<a ${ext(lead.u)}>${headlineHTML(lead.h)}</a><span class="src">${esc(lead.out.n)}</span>`;
+    const srcLabel = isPost(lead) ? `${lead.out.n} on X` : lead.out.n;
+    n.hl.innerHTML = `<a ${ext(lead.u)}>${headlineHTML(lead.h)}</a><span class="src">${esc(srcLabel)}</span>`;
     n.leadU = lead.u;
   }
   const { isNew, grew } = markFor(r);
@@ -126,14 +130,16 @@ function fill(n, r, now) {
       + (grew ? `<span class="grew" title="Outlets added since your last visit">+${grew}</span>` : '');
     n.markSig = markSig;
   }
-  const sig = `${lead.u}|${r.its.length}|${r.disc.length}|${Math.round(now / 300000)}|${n.open}`;
+  const sig = `${lead.u}|${r.its.length}|${r.disc.length}|${Math.round(now / 300000)}|${n.open}|${state.x}`;
   if (sig === n.sig) return;
   n.sig = sig;
 
   const by = [`<span class="outlet">${esc(lead.out.n)}</span>`];
   if (lead.a) by.push(`<span>${esc(byline(lead.a))}</span>`);
   by.push(`<time datetime="${new Date(lead.t).toISOString()}">${ago(now - lead.t)}</time>`);
+  if (isPost(lead)) by.push(`<span>${compact(lead.p?.[0] || 0)} likes</span>`);
   if (r.n > 1) by.push(`<span class="x1">${r.n} outlets</span>`);
+  if (r.posts.length && !isPost(lead)) by.push(`<span class="x1">${r.posts.length} ${r.posts.length === 1 ? 'post' : 'posts'} on X</span>`);
   if (r.hn) by.push(`<span class="x1">${num(r.hn)} points on Hacker News</span>`);
   n.by.innerHTML = by.join('');
 
@@ -145,10 +151,18 @@ function fill(n, r, now) {
   const facts = [];
   const pr = r.s.pr;
   if (pr) facts.push(`<p class="primary">Primary source: <a ${ext(pr.u)}>${esc(primaryLabel(pr))}</a></p>`);
-  const firstNamed = r.its.find((i) => i.out.k !== 'community') || r.its[0];
-  const spreadText = r.n > 1
-    ? `${r.n} outlets in ${lasted(r.last - r.first)}. ${esc(firstNamed.out.n)} was first.`
-    : `Only ${esc(lead.out.n)} so far.`;
+  const named = r.its.filter((i) => i.out.k !== 'community' && !isPost(i));
+  const firstNamed = named[0] || r.its[0];
+  const firstPost = r.posts.length ? r.posts.reduce((a, b) => (a.t <= b.t ? a : b)) : null;
+  let spreadText;
+  if (r.n > 1) {
+    spreadText = `${r.n} outlets in ${lasted(r.last - r.first)}. ${esc(firstNamed.out.n)} was first.`;
+    if (firstPost && firstPost.t < firstNamed.t) spreadText += ` ${esc(firstPost.out.n)} posted ${lasted(firstNamed.t - firstPost.t)} before that.`;
+  } else if (r.n === 1) {
+    spreadText = `Only ${esc(firstNamed.out.n)} so far.`;
+  } else {
+    spreadText = `Only on X so far.`;
+  }
   facts.push(`<div class="spread">${spreadSVG(r, now)}<span>${spreadText}</span></div>`);
   const bySite = new Map();
   for (const d of r.disc) { const a = bySite.get(d.s); if (!a) bySite.set(d.s, { top: d, more: 0 }); else a.more++; }
@@ -156,11 +170,19 @@ function fill(n, r, now) {
   if (talk) facts.push(`<p class="talk">${talk}</p>`);
   n.facts.innerHTML = facts.join('');
 
+  const shownPosts = r.posts.filter((i) => i !== lead).slice(0, 3);
+  if (shownPosts.length) {
+    if (!n.xp) { n.xp = document.createElement('ul'); n.xp.className = 'xposts'; n.facts.after(n.xp); }
+    const more = r.posts.filter((i) => i !== lead).length - shownPosts.length;
+    n.xp.innerHTML = shownPosts.map((i) => `<li><a class="xh" ${ext(i.u)}>${esc(i.out.n)}</a><a ${ext(i.u)}>${esc(i.h.length > 170 ? i.h.slice(0, 168).replace(/\s+\S*$/, '') + '…' : i.h)}</a><span class="xn">${compact(i.p?.[0] || 0)} likes</span></li>`).join('')
+      + (more > 0 ? `<li>and ${more} more ${more === 1 ? 'post' : 'posts'} on X</li>` : '');
+  } else if (n.xp) { n.xp.remove(); n.xp = null; }
+
   // other outlets, strongest first
   const seen = new Set([lead.out.n]);
   const others = [];
   for (const i of [...r.its].sort((a, b) => b.out.w - a.out.w || a.t - b.t)) {
-    if (seen.has(i.out.n)) continue;
+    if (seen.has(i.out.n) || isPost(i)) continue;
     seen.add(i.out.n);
     others.push(i);
   }
@@ -213,7 +235,7 @@ function setDetail(n, rank) {
 function render(opts = {}) {
   if (!model) return;
   const now = nowT();
-  F = frame(model, { now, T: state.T, qkeys: state.qkeys });
+  F = frame(model, { now, T: state.T, qkeys: state.qkeys, x: state.x });
   const list = state.view === 'list';
   const animate = list && !opts.instant && !RM.matches;
 
@@ -492,8 +514,10 @@ function renderReading(now) {
 
 function renderRail(now) {
   const per = new Map();
+  const titles = new Set();
   const labs = model.labs.filter((l) => {
-    if (l.t * 1000 > now) return false;
+    if (l.t * 1000 > now || titles.has(l.h)) return false;
+    titles.add(l.h);
     const c = per.get(l.o) || 0;
     per.set(l.o, c + 1);
     return c < 2;
@@ -505,10 +529,19 @@ function renderRail(now) {
   els.papers.innerHTML = papers.length
     ? papers.map((p) => `<li><a ${ext(p.u)}>${esc(p.h)}</a><span class="meta"><a ${ext(p.hf)}>${num(p.up)} upvotes</a>${p.a?.length ? `, ${esc(p.a[0])}${p.a.length > 1 ? ' et al.' : ''}` : ''}</span></li>`).join('')
     : '<li class="empty">No papers yet.</li>';
+  els.xSection.hidden = !state.x;
+  if (state.x) {
+    const posts = [];
+    for (const s of model.stories) for (const i of s.items) if (isPost(i) && i.t <= now && now - i.t < 36 * H) posts.push(i);
+    posts.sort((a, b) => (b.p?.[0] || 0) - (a.p?.[0] || 0));
+    els.xposts.innerHTML = posts.length
+      ? posts.slice(0, 6).map((i) => `<li><a ${ext(i.u)}>${esc(i.h.length > 140 ? i.h.slice(0, 138).replace(/\s+\S*$/, '') + '…' : i.h)}</a><span class="meta">${esc(i.out.n)}, ${compact(i.p?.[0] || 0)} likes, ${ago(now - i.t)}</span></li>`).join('')
+      : '<li class="empty">No posts from tracked accounts in the last day and a half.</li>';
+  }
   const tally = new Map();
   for (const r of F.rows) {
     if (r.n < 2) continue;
-    const firstNamed = r.its.find((i) => i.out.k !== 'community');
+    const firstNamed = r.its.find((i) => i.out.k !== 'community' && !isPost(i));
     if (!firstNamed) continue;
     tally.set(firstNamed.out.n, (tally.get(firstNamed.out.n) || 0) + 1);
   }
@@ -539,6 +572,7 @@ function drawVolume(now) {
     volBins = new Array(N).fill(0);
     const start = model.generatedAt - 48 * H;
     for (const s of model.stories) for (const i of s.items) {
+      if (isPost(i)) continue;
       const b = Math.floor((i.t - start) / H);
       if (b >= 0 && b < N) volBins[b]++;
     }
@@ -568,8 +602,13 @@ function setStatus() {
 }
 
 function renderSources() {
-  els.sources.innerHTML = model.sources
-    .map((s) => (s.ok ? esc(s.name) : `<span class="off">${esc(s.name)} (unavailable)</span>`)).join(', ') + '.';
+  const label = (name, ok, kept) => (ok ? esc(name)
+    : kept ? `${esc(name)} <span class="off">(kept from the last fetch)</span>` : `<span class="off">${esc(name)} (unavailable)</span>`);
+  els.sources.innerHTML = model.sources.filter((s) => s.name !== 'X').map((s) => label(s.name, s.ok, s.kept)).join(', ') + '.';
+  const xa = model.xAccounts || [];
+  els.xsources.innerHTML = xa.length
+    ? `On X, through FxTwitter: ${xa.map((a) => label('@' + a.h, a.ok, a.kept)).join(', ')}.`
+    : '';
 }
 
 function initMarks() {
@@ -600,6 +639,7 @@ function readURL() {
   if (q.has('back')) state.back = clamp(parseFloat(q.get('back')) || 0, 0, 48);
   if (q.has('steer')) state.steer = q.get('steer').slice(0, 80);
   if (q.get('view') === 'map') state.view = 'map';
+  if (q.get('x') === '0') state.x = false;
 }
 let urlTimer = 0;
 function writeURL() {
@@ -610,6 +650,7 @@ function writeURL() {
     if (state.back) q.set('back', String(state.back));
     if (state.steer) q.set('steer', state.steer);
     if (state.view === 'map') q.set('view', 'map');
+    if (!state.x) q.set('x', '0');
     const s = q.toString();
     history.replaceState(null, '', s ? '?' + s : location.pathname);
   }, 300);
@@ -631,7 +672,16 @@ function syncControls() {
   els.timeOut.value = state.back ? shortClock(nowT()) : 'Now';
   els.steer.value = state.steer;
   els.steerClear.hidden = !state.steer;
+  els.xSwitch.setAttribute('aria-checked', String(state.x));
 }
+
+function setX(on) {
+  state.x = on;
+  syncControls();
+  writeURL();
+  render();
+}
+els.xSwitch.addEventListener('click', () => setX(!state.x));
 
 function setT(T) {
   state.T = clamp(T, T_MIN, T_MAX);
@@ -724,6 +774,7 @@ document.addEventListener('keydown', (e) => {
     }
     case 'x': if (state.focus) toggleCoverage(state.focus); else return; break;
     case 'm': setView(state.view === 'map' ? 'list' : 'map'); break;
+    case 'p': setX(!state.x); break;
     case '[': setT(tFromSlider(+els.temp.value - 45)); break;
     case ']': setT(tFromSlider(+els.temp.value + 45)); break;
     case ',': setBack(state.back + 1); break;
@@ -794,7 +845,7 @@ async function boot() {
   setInterval(setStatus, 60e3);
   setInterval(refresh, 10 * 60e3);
   // a dev/test handle; harmless in production
-  window.__aimeme = { state, get frame() { return F; }, setT, setBack, setSteer, setView, nodes };
+  window.__aimeme = { state, get frame() { return F; }, setT, setBack, setSteer, setView, setX, nodes };
 }
 
 boot();

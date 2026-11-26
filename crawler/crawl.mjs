@@ -5,7 +5,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SOURCES, DOMAIN_NAMES, PRIMARY_HOSTS, AI_RE } from './sources.mjs';
+import { SOURCES, X_ACCOUNTS, DOMAIN_NAMES, PRIMARY_HOSTS, AI_RE } from './sources.mjs';
 import { parseFeed, stripHtml, hrefs, decode } from './feed.mjs';
 import { keysOf, hashStr } from '../assets/text.js';
 
@@ -16,23 +16,27 @@ const H = 3600e3;
 const KEEP_H = 96;
 const SINCE = NOW - KEEP_H * H;
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36';
+// some feeds refuse browser-looking clients from data centres but accept a plain feed reader
+const UA_ALT = 'aimeme/1.0 (feed reader)';
+const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
 
 const log = (...a) => console.log(...a);
 
 // ---------------------------------------------------------------- fetching
 
-async function get(url, as = 'text', tries = 2) {
+async function get(url, as = 'text', tries = 3, ua = UA) {
   for (let i = 0; i < tries; i++) {
     try {
       const r = await fetch(url, {
-        headers: { 'user-agent': UA, accept: 'application/rss+xml,application/atom+xml,application/xml,text/xml,application/json;q=0.9,*/*;q=0.8' },
+        headers: { 'user-agent': ua, accept: 'application/rss+xml,application/atom+xml,application/xml,text/xml,application/json;q=0.9,*/*;q=0.8' },
         signal: AbortSignal.timeout(20000),
       });
-      if (!r.ok) throw new Error('HTTP ' + r.status);
+      if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
       return as === 'json' ? await r.json() : await r.text();
     } catch (e) {
       if (i === tries - 1) throw e;
-      await new Promise((res) => setTimeout(res, 800));
+      if (e.status === 403 || e.status === 429) ua = ua === UA ? UA_ALT : UA;
+      await sleep(900 * (i + 1));
     }
   }
 }
@@ -268,11 +272,97 @@ async function readHFPapers() {
   sourceReport.push({ name: 'Hugging Face Papers', ok: seen.size > 0, n });
 }
 
-log(`reading ${SOURCES.length} feeds, Hacker News and Hugging Face papers…`);
+// ---------------------------------------------------------------- X
+
+const xReport = [];
+function postText(s) {
+  return String(s.text || '')
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/^(@\w+\s+)+/, '')
+    .replace(/[\s:→-]+$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+async function readX() {
+  await pool(X_ACCOUNTS, 5, async (acc) => {
+    try {
+      const j = await get(`https://api.fxtwitter.com/2/profile/${acc.h}/statuses`, 'json', 3, UA_ALT);
+      let n = 0;
+      for (const s of j.results || []) {
+        if (s.type !== 'status' || s.reposted_by || s.replying_to) continue;
+        const t = (s.created_timestamp || 0) * 1000 || Date.parse(s.created_at);
+        if (!Number.isFinite(t) || t < SINCE || t > NOW + H) continue;
+        const text = postText(s);
+        const quoted = s.quote?.text ? ' ' + postText(s.quote) : '';
+        if (text.length < 24 || (s.likes || 0) < 15) continue;
+        if (acc.filter && !AI_RE.test(text + quoted)) continue;
+        const links = (s.raw_text?.facets || []).filter((f) => f.type === 'url' && f.replacement).map((f) => f.replacement);
+        if (s.quote?.url) links.push(s.quote.url);
+        const handle = s.author?.screen_name || acc.h;
+        addItem({
+          src: 'x', outlet: '@' + handle, kind: 'social', w: acc.w, title: cut(text, 220), url: s.url, time: t,
+          author: s.author?.name || handle, excerpt: '', body: (text + quoted).slice(0, 600), links, roundup: false, disc: [],
+          x: [s.likes || 0, s.reposts || 0, s.replies || 0, s.views || 0],
+        });
+        n++;
+      }
+      xReport.push({ h: acc.h, ok: true, n });
+    } catch (e) {
+      xReport.push({ h: acc.h, ok: false, n: 0, err: e.message });
+    }
+    await sleep(150);
+  });
+}
+
+// ---------------------------------------------------------------- carry forward
+// A source that refuses this run keeps the stories it had in the last published snapshot,
+// so one blocked request doesn't wipe it off the page.
+
+async function loadPrev() {
+  const src = process.env.AIMEME_PREV;
+  try {
+    if (src) return await get(src + (src.includes('?') ? '&' : '?') + 'cb=' + NOW, 'json', 2);
+    return JSON.parse(await fs.readFile(path.join(ROOT, 'data', 'latest.json'), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function carryForward(prev, names) {
+  const counts = new Map();
+  if (!prev?.stories || !names.size) return counts;
+  for (const st of prev.stories) {
+    for (const it of st.it) {
+      const o = prev.outlets[it.o];
+      if (!o || !names.has(o.n) || it.t * 1000 < SINCE) continue;
+      addItem({
+        src: 'carried', outlet: o.n, kind: o.k, w: o.w, title: it.h, url: it.u, time: it.t * 1000,
+        author: it.a || '', excerpt: it.x || '', body: it.x || '', links: [], roundup: false, disc: [], x: it.p,
+      });
+      counts.set(o.n, (counts.get(o.n) || 0) + 1);
+    }
+  }
+  return counts;
+}
+
+log(`reading ${SOURCES.length} feeds, ${X_ACCOUNTS.length} X accounts, Hacker News and Hugging Face papers…`);
+const prevSnapshot = loadPrev();
 await pool(SOURCES, 12, readSource);
-await Promise.all([readHN(), readHFPapers()]);
-log(`  ${items.length} items from ${sourceReport.filter((s) => s.ok).length}/${sourceReport.length} sources`);
-for (const s of sourceReport.filter((s) => !s.ok)) log(`  ✗ ${s.name}: ${s.err || 'no items'}`);
+await Promise.all([readHN(), readHFPapers(), readX()]);
+{
+  const prev = await prevSnapshot;
+  const failedFeeds = sourceReport.filter((s) => !s.ok && SOURCES.some((x) => x.name === s.name));
+  const failedX = xReport.filter((x) => !x.ok);
+  const kept = carryForward(prev, new Set([...failedFeeds.map((s) => s.name), ...failedX.map((x) => '@' + x.h)]));
+  for (const s of failedFeeds) s.kept = kept.get(s.name) || 0;
+  for (const x of failedX) x.kept = kept.get('@' + x.h) || 0;
+  const xok = xReport.filter((x) => x.ok).length;
+  sourceReport.push({ name: 'X', ok: xok > 0, n: xReport.reduce((s, x) => s + x.n, 0), accounts: `${xok}/${xReport.length}` });
+  log(`  ${items.length} items from ${sourceReport.filter((s) => s.ok).length}/${sourceReport.length} sources (X: ${xok}/${xReport.length} accounts, ${sourceReport.at(-1).n} posts)`);
+  for (const s of failedFeeds) log(`  ✗ ${s.name}: ${s.err || 'no items'}${s.kept ? `, kept ${s.kept} items from the last snapshot` : ''}`);
+  for (const x of failedX) log(`  ✗ @${x.h}: ${x.err}${x.kept ? `, kept ${x.kept} posts` : ''}`);
+}
 
 // ---------------------------------------------------------------- vectors
 
@@ -325,6 +415,7 @@ const JOIN = 0.27, JOIN_LOOSE = 0.40, MERGE = 0.44, MERGE_LOOSE = 0.28, SPAN_H =
 items.sort((a, b) => a.time - b.time);
 let clusters = [];
 for (const it of items) {
+  if (it.kind === 'social') continue;
   let best = null, bs = 0;
   for (const c of clusters) {
     if (it.time - c.last > SPAN_H * H) continue;
@@ -368,11 +459,44 @@ for (let changed = true; changed;) {
   }
 }
 
+// posts from X join the story they link to or clearly talk about, otherwise they stand alone
+{
+  const clusterOf = new Map();
+  for (const c of clusters) for (const it of c.items) clusterOf.set(it, c);
+  for (const it of items) {
+    if (it.kind !== 'social') continue;
+    let target = null;
+    for (const l of it.links) {
+      const hit = byCanon.get(canon(l));
+      if (hit && clusterOf.has(hit)) { target = clusterOf.get(hit); break; }
+    }
+    if (!target) {
+      let best = null, bs = 0;
+      for (const c of clusters) {
+        if (it.time - c.last > SPAN_H * H || c.first - it.time > 24 * H) continue;
+        const s = dot(it.v, c.cv);
+        if (s > bs) { bs = s; best = c; }
+      }
+      if (best && bs >= 0.34 && sharesRare(it.v, best.cv) && (bs >= 0.42 || sharesEntity(it.v, best.cv))) target = best;
+    }
+    if (target) {
+      target.items.push(it);
+      target.first = Math.min(target.first, it.time);
+      target.last = Math.max(target.last, it.time);
+    } else {
+      target = { items: [it], sum: new Map(it.v), cv: it.v, first: it.time, last: it.time };
+      clusters.push(target);
+    }
+    clusterOf.set(it, target);
+  }
+}
+
 // ---------------------------------------------------------------- per-story facts
 
 for (const c of clusters) {
   c.items.sort((a, b) => a.time - b.time);
-  c.id = 's' + hashStr(c.items[0].canon).toString(36);
+  // id from the first newsroom item, so a story keeps its id whether or not X posts are included
+  c.id = 's' + hashStr((c.items.find((i) => i.kind !== 'social') || c.items[0]).canon).toString(36);
   // how central each item is to the story: the lead should be the most typical headline, not an outlier
   for (const it of c.items) it.cen = c.items.length > 1 ? dot(it.v, c.cv) : 1;
 
@@ -484,11 +608,12 @@ const sec = (ms) => Math.round(ms / 1000);
 const out = {
   v: 1,
   generatedAt: NOW,
-  sources: sourceReport.map(({ name, ok, n }) => ({ name, ok, n })),
+  sources: sourceReport.map(({ name, ok, n, kept, accounts }) => ({ name, ok, n, kept: kept || undefined, accounts })),
+  xAccounts: xReport.sort((a, b) => a.h.localeCompare(b.h)).map(({ h, ok, n, kept }) => ({ h, ok, n, kept: kept || undefined })),
   outlets,
   stories: clusters.map((c) => ({
     id: c.id,
-    it: c.items.map((it) => ({ o: oi(it), t: sec(it.time), h: it.title, u: it.url, a: it.author || undefined, x: it.excerpt || undefined, c: +it.cen.toFixed(2) })),
+    it: c.items.map((it) => ({ o: oi(it), t: sec(it.time), h: it.title, u: it.url, a: it.author || undefined, x: it.excerpt || undefined, c: +it.cen.toFixed(2), p: it.x || undefined })),
     d: c.disc.length ? c.disc.map((d) => ({ s: d.s, u: d.u, p: d.p, c: d.c, t: sec(d.t) })) : undefined,
     e: c.ent,
     k: c.terms,
