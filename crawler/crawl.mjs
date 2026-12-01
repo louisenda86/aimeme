@@ -107,6 +107,51 @@ function primaryOf(u) {
   return null;
 }
 
+// ---------------------------------------------------------------- images
+
+// Only https images: the site is served over https, and anything else would be blocked as mixed content.
+function imageUrl(src, base) {
+  if (!src) return null;
+  try {
+    const u = new URL(decode(String(src)).trim(), base);
+    if (u.protocol === 'http:') u.protocol = 'https:';
+    if (u.protocol !== 'https:') return null;
+    // ask image hosts for a preview-sized rendition: the page shows images at 320 CSS px
+    if (u.hostname === 'pbs.twimg.com') u.searchParams.set('name', 'small');
+    else if (u.pathname.includes('/wp-content/uploads/')) { u.searchParams.delete('resize'); u.searchParams.set('w', '720'); }
+    // BBC feeds point at 240px renditions; the same path serves 800px
+    return u.href.replace(/(ichef\.bbci\.co\.uk\/(?:ace|news)\/(?:standard|ws)\/)\d+\//, '$1800/');
+  } catch { return null; }
+}
+
+// The article's own preview image (og:image), read from the page head only.
+async function ogImage(url) {
+  const r = await fetch(url, { headers: { 'user-agent': UA, accept: 'text/html' }, signal: AbortSignal.timeout(8000), redirect: 'follow' });
+  if (!r.ok || !/html/i.test(r.headers.get('content-type') || '')) { r.body?.cancel().catch(() => {}); return null; }
+  const reader = r.body.getReader();
+  const dec = new TextDecoder();
+  let html = '';
+  try {
+    while (html.length < 200000) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      html += dec.decode(value, { stream: true });
+      if (/<\/head>/i.test(html)) break;
+    }
+  } finally { reader.cancel().catch(() => {}); }
+  const metas = html.match(/<meta\b[^>]*>/gi) || [];
+  for (const key of ['og:image:secure_url', 'og:image', 'twitter:image', 'twitter:image:src']) {
+    for (const m of metas) {
+      const prop = (m.match(/(?:property|name)\s*=\s*["']([^"']+)["']/i) || [])[1];
+      if (!prop || prop.toLowerCase() !== key) continue;
+      const c = (m.match(/content\s*=\s*["']([^"']+)["']/i) || [])[1];
+      const img = imageUrl(c, r.url);
+      if (img) return img;
+    }
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------- text helpers
 
 function cut(s, n) {
@@ -153,6 +198,7 @@ function addItem(it) {
     // same article reached twice (feed + HN): keep one, merge discussion
     prev.disc.push(...it.disc);
     if (!prev.excerpt && it.excerpt) prev.excerpt = it.excerpt;
+    if (!prev.image && it.image) prev.image = it.image;
     if (it.w > prev.w && it.kind !== 'community') Object.assign(prev, { outlet: it.outlet, kind: it.kind, w: it.w });
     return prev;
   }
@@ -194,6 +240,7 @@ async function readSource(src) {
         body: text.slice(0, 600),
         links: src.linkOut ? [] : hrefs(r.html),
         roundup: !!src.roundup, disc,
+        image: src.linkOut ? null : imageUrl(r.image, url),
       });
       n++;
     }
@@ -264,6 +311,7 @@ async function readHFPapers() {
         author: rec.authors[0] ? rec.authors[0] + (rec.authors.length > 1 ? ' et al.' : '') : '',
         excerpt: cut((p.summary || '').replace(/\s+/g, ' '), 230), body: (p.summary || '').slice(0, 600),
         links: [], roundup: false, disc: [{ s: 'hf', u: rec.hf, p: up, c: rec.c, t }],
+        image: imageUrl(e.thumbnail, rec.hf),
       });
       n++;
     }
@@ -282,6 +330,12 @@ function postText(s) {
     .replace(/[\s:→-]+$/, '')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function postImage(s) {
+  const m = s.media?.all?.[0] || s.quote?.media?.all?.[0];
+  if (!m) return null;
+  return m.type === 'photo' ? m.url : m.thumbnail_url || null;
 }
 
 async function readX() {
@@ -304,6 +358,7 @@ async function readX() {
           src: 'x', outlet: '@' + handle, kind: 'social', w: acc.w, title: cut(text, 220), url: s.url, time: t,
           author: s.author?.name || handle, excerpt: '', body: (text + quoted).slice(0, 600), links, roundup: false, disc: [],
           x: [s.likes || 0, s.reposts || 0, s.replies || 0, s.views || 0],
+          image: imageUrl(postImage(s), s.url),
         });
         n++;
       }
@@ -339,6 +394,7 @@ function carryForward(prev, names) {
       addItem({
         src: 'carried', outlet: o.n, kind: o.k, w: o.w, title: it.h, url: it.u, time: it.t * 1000,
         author: it.a || '', excerpt: it.x || '', body: it.x || '', links: [], roundup: false, disc: [], x: it.p,
+        image: it.i || null,
       });
       counts.set(o.n, (counts.get(o.n) || 0) + 1);
     }
@@ -594,6 +650,38 @@ clusters.forEach((c, i) => {
   clusters.forEach((c, i) => { c.xy = [+((P[i][0] - cx) / R).toFixed(4), +((P[i][1] - cy) / R).toFixed(4)]; });
 }
 
+// ---------------------------------------------------------------- story images
+// Stories without a feed image get the og:image of one of their articles. Bounded to the stories most
+// likely to be seen, reusing images found in earlier runs.
+{
+  const prev = await prevSnapshot;
+  const known = new Map();
+  if (prev?.stories) for (const st of prev.stories) for (const it of st.it) if (it.i) known.set(it.u, it.i);
+  for (const it of items) if (!it.image && known.has(it.url)) it.image = imageUrl(known.get(it.url));
+  const need = clusters
+    .filter((c) => !c.items.some((i) => i.image))
+    .sort((a, b) => b.items.length - a.items.length || b.last - a.last)
+    .slice(0, 140);
+  let found = 0;
+  await pool(need, 8, async (c) => {
+    const cands = c.items.filter((i) => i.kind !== 'social' && !/news\.ycombinator\.com|arxiv\.org/.test(i.url))
+      .sort((a, b) => b.w - a.w).slice(0, 2);
+    for (const it of cands) {
+      try {
+        const img = await ogImage(it.url);
+        if (img) { it.image = img; found++; return; }
+      } catch { /* blocked or slow: try the next article */ }
+    }
+  });
+  // an outlet's stock image on every article is not a picture of the story
+  const uses = new Map();
+  for (const it of items) if (it.image) uses.set(it.image, (uses.get(it.image) || 0) + 1);
+  let generic = 0;
+  for (const it of items) if (it.image && uses.get(it.image) >= 3) { it.image = null; generic++; }
+  const withImage = clusters.filter((c) => c.items.some((i) => i.image)).length;
+  log(`  images: ${withImage}/${clusters.length} stories (${found} from article pages, ${generic} stock images dropped)`);
+}
+
 // ---------------------------------------------------------------- write
 
 const outlets = [];
@@ -613,7 +701,7 @@ const out = {
   outlets,
   stories: clusters.map((c) => ({
     id: c.id,
-    it: c.items.map((it) => ({ o: oi(it), t: sec(it.time), h: it.title, u: it.url, a: it.author || undefined, x: it.excerpt || undefined, c: +it.cen.toFixed(2), p: it.x || undefined })),
+    it: c.items.map((it) => ({ o: oi(it), t: sec(it.time), h: it.title, u: it.url, a: it.author || undefined, x: it.excerpt || undefined, c: +it.cen.toFixed(2), p: it.x || undefined, i: it.image || undefined })),
     d: c.disc.length ? c.disc.map((d) => ({ s: d.s, u: d.u, p: d.p, c: d.c, t: sec(d.t) })) : undefined,
     e: c.ent,
     k: c.terms,

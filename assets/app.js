@@ -122,6 +122,7 @@ function fill(n, r, now) {
     n.hl.innerHTML = `<a ${ext(lead.u)}>${headlineHTML(lead.h)}</a><span class="src">${esc(srcLabel)}</span>`;
     n.leadU = lead.u;
   }
+  n.img = storyImage(r);
   const { isNew, grew } = markFor(r);
   const markSig = `${pct(r.p)}|${isNew}|${grew}`;
   if (markSig !== n.markSig) {
@@ -201,6 +202,13 @@ function fill(n, r, now) {
     if (!n.cov) { n.cov = document.createElement('ol'); n.cov.className = 'coverage'; n.el.appendChild(n.cov); }
     n.cov.innerHTML = [...r.its].reverse().map((i) => `<li><span class="o">${esc(i.out.n)}</span><a ${ext(i.u)}>${esc(i.h)}</a><time>${ago(now - i.t)}</time></li>`).join('');
   } else if (n.cov) { n.cov.remove(); n.cov = null; }
+}
+
+// the story's picture: the lead's own, else the strongest newsroom's, else a post's
+function storyImage(r) {
+  if (r.lead.i) return r.lead.i;
+  const press = r.its.filter((i) => i.i && !isPost(i)).sort((a, b) => b.out.w - a.out.w)[0];
+  return press?.i || r.its.find((i) => i.i)?.i || null;
 }
 
 function applyType(n) {
@@ -712,6 +720,102 @@ els.steer.addEventListener('input', () => { clearTimeout(steerTimer); steerTimer
 els.steerClear.addEventListener('click', () => { els.steer.value = ''; setSteer(''); els.steer.focus(); });
 document.querySelectorAll('.view').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
 
+// ---------------------------------------------------------------- image peek
+// Pointing at a headline brings the story's picture in beside the pointer. Images load only on hover,
+// and only on devices with a real hover (no touch screens).
+
+const peek = (() => {
+  const FINE = matchMedia('(hover: hover) and (pointer: fine)');
+  const W = 320, MAXH = 220, GAP = 22, EDGE = 12;
+  const fig = document.createElement('figure');
+  fig.className = 'peek';
+  fig.setAttribute('aria-hidden', 'true');
+  fig.innerHTML = '<img alt="" referrerpolicy="no-referrer"><img alt="" referrerpolicy="no-referrer">';
+  document.body.appendChild(fig);
+  const layers = [...fig.querySelectorAll('img')];
+  const failed = new Set();
+  const cache = new Map(); // url → Promise<decoded image>
+  const load = (url) => {
+    if (!cache.has(url)) {
+      const im = new Image();
+      im.referrerPolicy = 'no-referrer';
+      im.src = url;
+      cache.set(url, im.decode().then(() => im));
+    }
+    return cache.get(url);
+  };
+  let front = 0, want = null, shown = false, h = 180, raf = 0, hideTimer = 0;
+  const cur = { x: 0, y: 0 }, pos = { x: 0, y: 0 }, tgt = { x: 0, y: 0 };
+
+  const aim = () => {
+    let x = cur.x + GAP, y = cur.y + GAP;
+    if (x + W > innerWidth - EDGE) x = cur.x - GAP - W;
+    if (y + h > innerHeight - EDGE) y = Math.max(EDGE, cur.y - GAP - h);
+    tgt.x = x; tgt.y = y;
+  };
+  const paint = () => { fig.style.transform = `translate3d(${pos.x.toFixed(1)}px, ${pos.y.toFixed(1)}px, 0)`; };
+  const loop = () => {
+    raf = 0;
+    const k = RM.matches ? 1 : 0.2;
+    pos.x += (tgt.x - pos.x) * k;
+    pos.y += (tgt.y - pos.y) * k;
+    paint();
+    if (shown && (Math.abs(tgt.x - pos.x) > 0.3 || Math.abs(tgt.y - pos.y) > 0.3)) raf = requestAnimationFrame(loop);
+  };
+
+  return {
+    move(x, y) {
+      cur.x = x; cur.y = y;
+      aim();
+      if (shown && !raf) raf = requestAnimationFrame(loop);
+    },
+    async show(url) {
+      clearTimeout(hideTimer);
+      if (!FINE.matches || !url || failed.has(url)) { this.hide(); return; }
+      if (url === want) return;
+      want = url;
+      let im;
+      try { im = await load(url); } catch { failed.add(url); if (want === url) this.hide(); return; }
+      if (want !== url) return; // the pointer moved on while it loaded
+      if (im.naturalWidth < 160) { failed.add(url); this.hide(); return; } // an icon, not a picture
+      h = Math.round(Math.min(MAXH, W * (im.naturalHeight / im.naturalWidth)));
+      const next = layers[1 - front];
+      next.src = url;
+      next.classList.add('on');
+      layers[front].classList.remove('on');
+      front = 1 - front;
+      fig.style.height = h + 'px';
+      aim();
+      if (!shown) { pos.x = tgt.x; pos.y = tgt.y; paint(); } // appear at the pointer, don't fly in
+      shown = true;
+      fig.classList.add('on');
+      if (!raf) raf = requestAnimationFrame(loop);
+    },
+    // start loading before the pointer reaches the headline
+    prefetch(url) { if (FINE.matches && url && !failed.has(url)) load(url).catch(() => failed.add(url)); },
+    hide(now = false) {
+      clearTimeout(hideTimer);
+      const off = () => { want = null; shown = false; fig.classList.remove('on'); layers.forEach((l) => l.classList.remove('on')); };
+      // a short grace period so crossing the gap between two lines of a headline doesn't flicker
+      if (now) off(); else hideTimer = setTimeout(off, 110);
+    },
+  };
+})();
+
+els.stream.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') peek.move(e.clientX, e.clientY); });
+els.stream.addEventListener('pointerover', (e) => {
+  if (e.pointerType && e.pointerType !== 'mouse') return;
+  const story = e.target.closest('.story');
+  if (story) peek.prefetch(nodes.get(story.dataset.id)?.img);
+  const a = e.target.closest('.hl a');
+  const li = a?.closest('.story');
+  if (!li) { peek.hide(); return; }
+  peek.move(e.clientX, e.clientY);
+  peek.show(nodes.get(li.dataset.id)?.img);
+});
+els.field.addEventListener('pointerleave', () => peek.hide(true));
+addEventListener('scroll', () => peek.hide(true), { passive: true });
+
 let hoverTimer = 0;
 els.stream.addEventListener('pointerover', (e) => {
   if (e.pointerType && e.pointerType !== 'mouse') return;
@@ -837,6 +941,7 @@ async function boot() {
   if (RM.matches) cooling = false;
   render({ instant: true });
   if (state.view === 'map') setView('map', true);
+  (window.requestIdleCallback || setTimeout)(() => F.shown.slice(0, 3).forEach((r) => peek.prefetch(nodes.get(r.s.id)?.img)), { timeout: 2500 });
   document.fonts?.ready.then(() => {
     for (const n of nodes.values()) n.applied = -1;
     if (state.view === 'map') layoutMap();
@@ -845,7 +950,7 @@ async function boot() {
   setInterval(setStatus, 60e3);
   setInterval(refresh, 10 * 60e3);
   // a dev/test handle; harmless in production
-  window.__aimeme = { state, get frame() { return F; }, setT, setBack, setSteer, setView, setX, nodes };
+  window.__aimeme = { state, get frame() { return F; }, setT, setBack, setSteer, setView, setX, nodes, peek };
 }
 
 boot();

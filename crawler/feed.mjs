@@ -53,6 +53,31 @@ export function hrefs(html) {
   return out;
 }
 
+// The item's picture: media:content / media:thumbnail, an image enclosure, or the first real <img> in the body.
+function feedImage(block, html) {
+  let best = null, bw = -1;
+  for (const m of block.matchAll(/<media:(?:content|thumbnail)\b([^>]*)>/gi)) {
+    const a = m[1];
+    const url = (a.match(/url\s*=\s*["']([^"']+)["']/i) || [])[1];
+    if (!url) continue;
+    const type = (a.match(/(?:type|medium)\s*=\s*["']([^"']+)["']/i) || [])[1] || 'image';
+    if (!/image/i.test(type)) continue;
+    const w = +((a.match(/width\s*=\s*["'](\d+)/i) || [])[1] || 0);
+    if (w > bw) { bw = w; best = url; }
+  }
+  if (best) return decode(best);
+  const enc = block.match(/<enclosure\b[^>]*url\s*=\s*["']([^"']+)["'][^>]*>/i);
+  if (enc && (/type\s*=\s*["']image/i.test(enc[0]) || /\.(jpe?g|png|webp)(\?|$)/i.test(enc[1]))) return decode(enc[1]);
+  for (const m of String(html || '').matchAll(/<img\b[^>]*>/gi)) {
+    const src = (m[0].match(/\ssrc\s*=\s*["']([^"']+)["']/i) || [])[1];
+    if (!src || /^data:/i.test(src)) continue;
+    const w = +((m[0].match(/width\s*=\s*["']?(\d+)/i) || [])[1] || 999);
+    if (w < 120 || /pixel|tracking|feeds\.feedburner|gravatar|emoji|\/ads?\//i.test(src)) continue;
+    return decode(src);
+  }
+  return null;
+}
+
 export function parseFeed(xml) {
   const items = [];
   const blocks = [...xml.matchAll(/<item\b[\s\S]*?<\/item>/gi), ...xml.matchAll(/<entry\b[\s\S]*?<\/entry>/gi)];
@@ -72,7 +97,7 @@ export function parseFeed(xml) {
     if (author.includes('<name>')) author = tag(author, ['name']);
     author = stripHtml(decode(author)).replace(/^by\s+/i, '');
     const comments = tag(block, ['comments']);
-    items.push({ title, link, date, html: bodyHtml, author, comments });
+    items.push({ title, link, date, html: bodyHtml, author, comments, image: feedImage(block, bodyHtml) });
   }
   return items;
 }

@@ -21,6 +21,7 @@ Node 20 or newer, no dependencies.
 - **Attention.** Hover or focus a story (j/k). Related stories stay lit, everything else fades, arcs connect them and the words they share are highlighted.
 - **Map.** Stories laid out by what they're about, using a force layout over their shared vocabulary. Headlines are the stories in view, dots are the long tail and faint names mark where each company's stories cluster.
 - **X posts.** A switch between Steer and List/Map brings in posts from AI labs, founders and researchers on X. Each post joins the story it links to or talks about, shows under that story with its likes, and adds weight to it. Posts nobody else has covered become stories of their own. Switch it off for newsrooms only (`p` toggles it, `?x=0` links to it).
+- **Image on hover.** Point at a headline and the story's picture fades in beside the pointer and follows it. Pictures come from the feed, the X post, the paper's thumbnail or the article's own preview image (og:image). They load only on hover, and touch screens don't get them.
 - **Primary source.** Each story links the announcement, paper, repo or model card it's about, when one can be found.
 - **Spread.** A strip showing when each outlet picked the story up, and who was first.
 - **Since your last visit.** New stories get a dot, and stories that gained outlets show how many.

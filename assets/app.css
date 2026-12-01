@@ -368,6 +368,39 @@ input[type="range"]:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 2px var(
 
 .field.attending .story:not(.rel) { opacity: 0.2; }
 
+/* ---------------------------------------------------------------- image peek */
+
+.peek {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 40;
+  width: 320px;
+  height: 180px;
+  margin: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--rule);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 14%, transparent), 0 22px 44px -18px rgba(0, 0, 0, 0.4);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.22s ease, height 0.3s cubic-bezier(.2,.75,.25,1);
+  will-change: transform, opacity;
+}
+.peek.on { opacity: 1; }
+.peek img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transform: scale(1.05);
+  transition: opacity 0.3s ease, transform 0.6s cubic-bezier(.2,.75,.25,1);
+}
+.peek img.on { opacity: 1; transform: none; }
+@media (hover: none), (pointer: coarse) { .peek { display: none; } }
+
 /* ---------------------------------------------------------------- map */
 
 .regions { position: absolute; inset: 0; display: none; z-index: 0; }
@@ -401,8 +434,7 @@ input[type="range"]:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 2px var(
 }
 .page.is-map .story .mark, .page.is-map .story .by, .page.is-map .story .ex, .page.is-map .story .facts,
 .page.is-map .story .also, .page.is-map .story .coverage, .page.is-map .story .src, .page.is-map .story .xposts,
-.page.is-map .story:focus-visible { outline: none; } /* focus is shown by the bar and the attention view */
-.story.is-focus::before { display: none; }
+.page.is-map .story.is-focus::before { display: none; }
 .page.is-map .rail {
   margin-top: 56px;
   display: grid;
@@ -483,8 +515,7 @@ input[type="range"]:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 2px var(
   .switch, .view { font-size: 14px; }
   .ends { font-size: 11px; }
   .mark { width: calc(var(--gutter) - 12px); font-size: 11px; }
-  .story:focus-visible { outline: none; } /* focus is shown by the bar and the attention view */
-.story.is-focus::before { left: calc(var(--gutter) - 7px); }
+  .story.is-focus::before { left: calc(var(--gutter) - 7px); }
   .ex { font-size: 16px; }
   .attention { display: none; }
   .facts { gap: 6px 18px; }
